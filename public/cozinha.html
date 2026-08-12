@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MesaZap — Cozinha</title>
+<style>
+  :root { --brand: #dc2626; --border: #e5e5e5; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, Segoe UI, Roboto, sans-serif; background: #fafafa; color: #18181b; }
+  header { padding: 20px 32px; background: #fff; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+  header h1 { margin: 0; font-size: 20px; color: var(--brand); }
+  #logout-btn { display: none; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 32px; }
+  section { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+  h2 { font-size: 15px; margin: 0 0 12px; }
+  input, select { padding: 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; margin-bottom: 8px; }
+  button { cursor: pointer; border: none; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; }
+  .btn-primary { background: var(--brand); color: #fff; }
+  .btn-secondary { background: #f0f0f0; color: #18181b; }
+  .order-card { border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+  .order-card .header { display: flex; justify-content: space-between; font-weight: 700; margin-bottom: 6px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .badge-received { background: #fef3c7; color: #92400e; }
+  .badge-preparing { background: #dbeafe; color: #1e40af; }
+  .badge-ready { background: #d1fae5; color: #065f46; }
+  .badge-closed { background: #e5e5e5; color: #666; }
+  .badge-canceled { background: #fee2e2; color: #991b1b; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  #error-banner { display: none; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 8px; padding: 10px 14px; font-size: 13px; margin-bottom: 16px; }
+  #app { display: none; }
+  #auth-screen { max-width: 380px; margin: 60px auto; }
+  .qr-thumb { width: 90px; height: 90px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🍽️ MesaZap — Cozinha</h1>
+  <button id="logout-btn" class="btn-secondary">Sair</button>
+</header>
+
+<div id="error-banner"></div>
+
+<div id="auth-screen">
+  <section>
+    <h2 id="auth-title">Entrar</h2>
+    <input id="auth-restaurant" type="text" placeholder="Nome do restaurante (só no cadastro)" style="width: 100%" />
+    <input id="auth-email" type="email" placeholder="E-mail" value="dono@mesazap.demo" style="width: 100%" />
+    <input id="auth-password" type="password" placeholder="Senha" value="demo1234" style="width: 100%" />
+    <button class="btn-primary" id="auth-submit" style="width: 100%">Entrar</button>
+    <p style="font-size: 12px; text-align: center; margin-top: 10px">
+      <a href="#" id="auth-toggle">Não tem conta? Cadastre-se</a>
+    </p>
+  </section>
+</div>
+
+<main id="app">
+  <section>
+    <h2>Pedidos</h2>
+    <div id="orders-list"></div>
+  </section>
+
+  <section>
+    <h2>Mesas</h2>
+    <div id="tables-list" style="display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 16px"></div>
+    <input id="new-table-name" type="text" placeholder="Nome da mesa (ex: Mesa 5)" />
+    <button class="btn-primary" id="add-table-btn">Criar mesa</button>
+  </section>
+
+  <section>
+    <h2>Cardápio</h2>
+    <table>
+      <thead><tr><th>Categoria</th><th>Produto</th><th>Preço</th><th>Status</th><th></th></tr></thead>
+      <tbody id="products-body"></tbody>
+    </table>
+    <h3 style="font-size: 13px; margin-top: 16px">Nova categoria</h3>
+    <input id="new-category-name" type="text" placeholder="Ex: Sobremesas" />
+    <button class="btn-secondary" id="add-category-btn">Adicionar categoria</button>
+
+    <h3 style="font-size: 13px; margin-top: 16px">Novo produto</h3>
+    <select id="new-product-category"></select>
+    <input id="new-product-name" type="text" placeholder="Nome" />
+    <input id="new-product-price" type="text" placeholder="Preço (R$)" />
+    <button class="btn-primary" id="add-product-btn">Adicionar produto</button>
+  </section>
+
+  <section>
+    <h2>Configurações</h2>
+    <label style="font-size: 13px">WhatsApp da cozinha (recebe os pedidos):</label>
+    <input id="kitchen-phone" type="text" placeholder="+5511999998888" />
+    <button class="btn-secondary" id="save-settings-btn">Salvar</button>
+  </section>
+</main>
+
+<script>
+  const API_URL = window.location.origin;
+  const STORAGE_KEY = 'mesazap_refresh_token';
+  let accessToken = null;
+
+  const errorBanner = document.getElementById('error-banner');
+  function showError(message) { errorBanner.textContent = message; errorBanner.style.display = 'block'; }
+  function clearError() { errorBanner.style.display = 'none'; }
+  function formatBRL(cents) { return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
+
+  // item.notes e order.notes vêm do formulário PÚBLICO do cardápio (mesa.html) —
+  // qualquer cliente que escaneia o QR Code escreve esse texto livremente, então
+  // nunca pode entrar em innerHTML sem escapar (senão vira injeção de script na
+  // tela da própria cozinha). Escapa aspas também, pra ser seguro em atributo também.
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  async function refreshAccessToken() {
+    const refreshToken = localStorage.getItem(STORAGE_KEY);
+    if (!refreshToken) return null;
+    const response = await fetch(`${API_URL}/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    });
+    if (!response.ok) {
+      localStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
+    const data = await response.json();
+    localStorage.setItem(STORAGE_KEY, data.refreshToken);
+    accessToken = data.accessToken;
+    return accessToken;
+  }
+
+  async function api(path, options = {}) {
+    const doFetch = (token) =>
+      fetch(`${API_URL}${path}`, {
+        ...options,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...options.headers,
+        },
+      });
+    let response = await doFetch(accessToken);
+    if (response.status === 401) {
+      const newToken = await refreshAccessToken();
+      response = await doFetch(newToken);
+    }
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error || `Erro ${response.status}`);
+    }
+    if (response.status === 204) return null;
+    return response.json();
+  }
+
+  function showApp() {
+    document.getElementById('auth-screen').style.display = 'none';
+    document.getElementById('app').style.display = 'block';
+    document.getElementById('logout-btn').style.display = 'inline-block';
+    loadAll();
+  }
+
+  function showAuth() {
+    document.getElementById('auth-screen').style.display = 'block';
+    document.getElementById('app').style.display = 'none';
+    document.getElementById('logout-btn').style.display = 'none';
+  }
+
+  let isRegisterMode = false;
+  document.getElementById('auth-toggle').addEventListener('click', (event) => {
+    event.preventDefault();
+    isRegisterMode = !isRegisterMode;
+    document.getElementById('auth-title').textContent = isRegisterMode ? 'Cadastrar' : 'Entrar';
+    document.getElementById('auth-submit').textContent = isRegisterMode ? 'Cadastrar' : 'Entrar';
+    document.getElementById('auth-toggle').textContent = isRegisterMode ? 'Já tem conta? Entrar' : 'Não tem conta? Cadastre-se';
+  });
+
+  document.getElementById('auth-submit').addEventListener('click', async () => {
+    clearError();
+    const email = document.getElementById('auth-email').value.trim();
+    const password = document.getElementById('auth-password').value;
+    const restaurantName = document.getElementById('auth-restaurant').value.trim();
+    try {
+      const path = isRegisterMode ? '/auth/register' : '/auth/login';
+      const body = isRegisterMode ? { restaurantName, email, password } : { email, password };
+      const response = await fetch(`${API_URL}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || 'Falha na autenticação');
+      }
+      const data = await response.json();
+      accessToken = data.accessToken;
+      localStorage.setItem(STORAGE_KEY, data.refreshToken);
+      showApp();
+    } catch (error) {
+      showError(error.message);
+    }
+  });
+
+  document.getElementById('logout-btn').addEventListener('click', async () => {
+    const refreshToken = localStorage.getItem(STORAGE_KEY);
+    if (refreshToken) {
+      await fetch(`${API_URL}/auth/logout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      }).catch(() => {});
+    }
+    localStorage.removeItem(STORAGE_KEY);
+    accessToken = null;
+    showAuth();
+  });
+
+  const STATUS_LABEL = { RECEIVED: 'Recebido', PREPARING: 'Preparando', READY: 'Pronto', CLOSED: 'Fechado', CANCELED: 'Cancelado' };
+  const STATUS_CLASS = { RECEIVED: 'badge-received', PREPARING: 'badge-preparing', READY: 'badge-ready', CLOSED: 'badge-closed', CANCELED: 'badge-canceled' };
+  const NEXT_STATUS = { RECEIVED: 'PREPARING', PREPARING: 'READY', READY: 'CLOSED' };
+  const NEXT_LABEL = { RECEIVED: 'Iniciar preparo', PREPARING: 'Marcar pronto', READY: 'Fechar pedido' };
+
+  async function loadOrders() {
+    const orders = await api('/orders');
+    const list = document.getElementById('orders-list');
+    list.innerHTML = '';
+    if (orders.length === 0) {
+      list.innerHTML = '<p style="color:#999">Nenhum pedido ainda.</p>';
+      return;
+    }
+    for (const order of orders) {
+      const card = document.createElement('div');
+      card.className = 'order-card';
+      const itemsHtml = order.items
+        .map(
+          (item) =>
+            `<div>${item.quantity}x ${escapeHtml(item.productName)}${item.notes ? ` (${escapeHtml(item.notes)})` : ''}</div>`
+        )
+        .join('');
+      card.innerHTML = `
+        <div class="header">
+          <span>${escapeHtml(order.table.name)}</span>
+          <span class="badge ${STATUS_CLASS[order.status]}">${STATUS_LABEL[order.status]}</span>
+        </div>
+        <div>${itemsHtml}</div>
+        ${order.notes ? `<div style="font-style:italic;font-size:12px;margin-top:6px">Obs: ${escapeHtml(order.notes)}</div>` : ''}
+        <div style="margin-top:8px;font-weight:700">${formatBRL(order.totalCents)}</div>
+        <div style="margin-top:8px;display:flex;gap:8px">
+          ${NEXT_STATUS[order.status] ? `<button class="btn-secondary advance-btn" data-id="${order.id}" data-next="${NEXT_STATUS[order.status]}">${NEXT_LABEL[order.status]}</button>` : ''}
+        </div>
+      `;
+      list.appendChild(card);
+    }
+    list.querySelectorAll('.advance-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await api(`/orders/${btn.dataset.id}/status`, { method: 'PATCH', body: JSON.stringify({ status: btn.dataset.next }) });
+          loadOrders();
+        } catch (error) {
+          showError(error.message);
+        }
+      });
+    });
+  }
+
+  async function loadTables() {
+    const tables = await api('/tables');
+    const list = document.getElementById('tables-list');
+    list.innerHTML = '';
+    for (const table of tables) {
+      const card = document.createElement('div');
+      card.style.textAlign = 'center';
+      card.innerHTML = `
+        <img class="qr-thumb" src="data:image/png;base64,${table.qrCodeBase64}" alt="QR ${escapeHtml(table.name)}" />
+        <div style="font-size:12px;font-weight:600">${escapeHtml(table.name)}</div>
+      `;
+      list.appendChild(card);
+    }
+  }
+
+  async function loadCatalog() {
+    const [categories, products] = await Promise.all([api('/categories'), api('/products')]);
+    const categoryById = new Map(categories.map((c) => [c.id, c]));
+
+    const tbody = document.getElementById('products-body');
+    tbody.innerHTML = '';
+    for (const product of products) {
+      const category = categoryById.get(product.categoryId);
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${category ? escapeHtml(category.name) : '—'}</td><td>${escapeHtml(product.name)}</td><td>${formatBRL(product.priceCents)}</td><td>${product.available ? 'Disponível' : 'Pausado'}</td><td></td>`;
+      tbody.appendChild(tr);
+    }
+
+    const select = document.getElementById('new-product-category');
+    select.innerHTML = '';
+    for (const category of categories) {
+      const option = document.createElement('option');
+      option.value = category.id;
+      option.textContent = category.name;
+      select.appendChild(option);
+    }
+  }
+
+  async function loadSettings() {
+    const me = await api('/auth/me');
+    document.getElementById('kitchen-phone').value = me.kitchenPhoneE164 || '';
+  }
+
+  async function loadAll() {
+    try {
+      await Promise.all([loadOrders(), loadTables(), loadCatalog(), loadSettings()]);
+    } catch (error) {
+      showError(error.message);
+    }
+  }
+
+  document.getElementById('add-table-btn').addEventListener('click', async () => {
+    clearError();
+    const name = document.getElementById('new-table-name').value.trim();
+    if (!name) return;
+    try {
+      await api('/tables', { method: 'POST', body: JSON.stringify({ name }) });
+      document.getElementById('new-table-name').value = '';
+      loadTables();
+    } catch (error) {
+      showError(error.message);
+    }
+  });
+
+  document.getElementById('add-category-btn').addEventListener('click', async () => {
+    clearError();
+    const name = document.getElementById('new-category-name').value.trim();
+    if (!name) return;
+    try {
+      await api('/categories', { method: 'POST', body: JSON.stringify({ name }) });
+      document.getElementById('new-category-name').value = '';
+      loadCatalog();
+    } catch (error) {
+      showError(error.message);
+    }
+  });
+
+  document.getElementById('add-product-btn').addEventListener('click', async () => {
+    clearError();
+    const categoryId = document.getElementById('new-product-category').value;
+    const name = document.getElementById('new-product-name').value.trim();
+    const priceCents = Math.round(Number(document.getElementById('new-product-price').value.replace(',', '.')) * 100);
+    if (!categoryId || !name || !Number.isFinite(priceCents) || priceCents <= 0) {
+      showError('Preencha categoria, nome e preço válido.');
+      return;
+    }
+    try {
+      await api('/products', { method: 'POST', body: JSON.stringify({ categoryId, name, priceCents }) });
+      document.getElementById('new-product-name').value = '';
+      document.getElementById('new-product-price').value = '';
+      loadCatalog();
+    } catch (error) {
+      showError(error.message);
+    }
+  });
+
+  document.getElementById('save-settings-btn').addEventListener('click', async () => {
+    clearError();
+    const kitchenPhoneE164 = document.getElementById('kitchen-phone').value.trim();
+    try {
+      await api('/settings', { method: 'PATCH', body: JSON.stringify({ kitchenPhoneE164 }) });
+      alert('Configuração salva!');
+    } catch (error) {
+      showError(error.message);
+    }
+  });
+
+  (async () => {
+    const token = await refreshAccessToken();
+    if (token) showApp();
+    else showAuth();
+  })();
+</script>
+</body>
+</html>

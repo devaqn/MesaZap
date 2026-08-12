@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: mesazap-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mesazap
+      POSTGRES_PASSWORD: mesazap
+      POSTGRES_DB: mesazap
+    ports:
+      - "5437:5432"
+    volumes:
+      - mesazap-pg-data:/var/lib/postgresql/data
+
+volumes:
+  mesazap-pg-data:

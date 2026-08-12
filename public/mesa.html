@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Cardápio — MesaZap</title>
+<style>
+  :root { --brand: #dc2626; --border: #eee; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, Segoe UI, Roboto, sans-serif; background: #fafafa; color: #18181b; }
+  header { padding: 20px; background: #fff; border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 10; }
+  header h1 { margin: 0; font-size: 20px; color: var(--brand); }
+  header p { margin: 4px 0 0; font-size: 13px; color: #666; }
+  main { max-width: 480px; margin: 0 auto; padding: 16px; padding-bottom: 120px; }
+  .category { margin-bottom: 24px; }
+  .category h2 { font-size: 15px; color: #444; margin: 0 0 10px; }
+  .product { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .product .info { flex: 1; }
+  .product .name { font-weight: 600; font-size: 14px; }
+  .product .desc { font-size: 12px; color: #777; }
+  .product .price { font-size: 13px; color: var(--brand); font-weight: 600; margin-top: 2px; }
+  button { cursor: pointer; border: none; border-radius: 8px; font-weight: 600; }
+  .btn-add { background: var(--brand); color: #fff; padding: 6px 12px; font-size: 13px; }
+  .btn-primary { background: var(--brand); color: #fff; padding: 12px; font-size: 15px; width: 100%; }
+  #cart-bar { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; border-top: 1px solid var(--border); padding: 12px 16px; display: none; }
+  #cart-bar .summary { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px; }
+  #error-banner, #confirmation { display: none; padding: 16px; text-align: center; }
+  #error-banner { color: #b91c1c; }
+  #confirmation { color: #15803d; font-weight: 600; }
+  textarea { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-size: 13px; margin-top: 10px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1 id="restaurant-name">🍽️ Cardápio</h1>
+  <p id="table-name">Carregando...</p>
+</header>
+
+<main>
+  <div id="error-banner"></div>
+  <div id="confirmation"></div>
+  <div id="menu"></div>
+  <textarea id="order-notes" placeholder="Alguma observação pro pedido? (opcional)"></textarea>
+</main>
+
+<div id="cart-bar">
+  <div class="summary">
+    <span id="cart-count">0 itens</span>
+    <span id="cart-total">R$ 0,00</span>
+  </div>
+  <button class="btn-primary" id="submit-order-btn">Enviar pedido pra cozinha</button>
+</div>
+
+<script>
+  const params = new URLSearchParams(window.location.search);
+  const tableCode = params.get('code');
+  const cart = {}; // productId -> { product, quantity }
+
+  // Nome/descrição de produto vêm do painel do restaurante, mas quem vê esta
+  // página é o cliente — nunca insira texto dinâmico em innerHTML sem escapar.
+  // Escapa aspas também (não só < > &), pra ser seguro tanto em texto quanto
+  // dentro de atributo (ex: value="...").
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatBRL(cents) { return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
+
+  function showError(message) {
+    const el = document.getElementById('error-banner');
+    el.textContent = message;
+    el.style.display = 'block';
+  }
+
+  function renderCartBar() {
+    const items = Object.values(cart);
+    const count = items.reduce((sum, item) => sum + item.quantity, 0);
+    const total = items.reduce((sum, item) => sum + item.quantity * item.product.priceCents, 0);
+    const bar = document.getElementById('cart-bar');
+
+    if (count === 0) {
+      bar.style.display = 'none';
+      return;
+    }
+    bar.style.display = 'block';
+    document.getElementById('cart-count').textContent = `${count} ${count === 1 ? 'item' : 'itens'}`;
+    document.getElementById('cart-total').textContent = formatBRL(total);
+  }
+
+  function addToCart(product) {
+    if (!cart[product.id]) {
+      cart[product.id] = { product, quantity: 0 };
+    }
+    cart[product.id].quantity += 1;
+    renderCartBar();
+  }
+
+  function renderMenu(data) {
+    document.getElementById('restaurant-name').textContent = `🍽️ ${data.table.name}`;
+    document.getElementById('table-name').textContent = 'Escolha os itens e envie seu pedido';
+
+    const menuEl = document.getElementById('menu');
+    menuEl.innerHTML = '';
+
+    if (data.categories.length === 0) {
+      menuEl.innerHTML = '<p>Nenhum item disponível no momento.</p>';
+      return;
+    }
+
+    for (const category of data.categories) {
+      const section = document.createElement('div');
+      section.className = 'category';
+      const productsHtml = category.products
+        .map(
+          (product) => `
+        <div class="product">
+          <div class="info">
+            <div class="name">${escapeHtml(product.name)}</div>
+            ${product.description ? `<div class="desc">${escapeHtml(product.description)}</div>` : ''}
+            <div class="price">${formatBRL(product.priceCents)}</div>
+          </div>
+          <button class="btn-add" data-product-id="${product.id}">Adicionar</button>
+        </div>
+      `
+        )
+        .join('');
+
+      section.innerHTML = `<h2>${escapeHtml(category.name)}</h2>${productsHtml}`;
+      menuEl.appendChild(section);
+    }
+
+    menuEl.querySelectorAll('.btn-add').forEach((button) => {
+      button.addEventListener('click', () => {
+        const productId = button.dataset.productId;
+        const product = data.categories.flatMap((c) => c.products).find((p) => p.id === productId);
+        addToCart(product);
+      });
+    });
+  }
+
+  async function loadMenu() {
+    if (!tableCode) {
+      showError('Link inválido — escaneie o QR Code da mesa novamente.');
+      return;
+    }
+    try {
+      const response = await fetch(`/public/menu?code=${encodeURIComponent(tableCode)}`);
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || 'Mesa não encontrada.');
+      }
+      renderMenu(await response.json());
+    } catch (error) {
+      showError(error.message);
+    }
+  }
+
+  document.getElementById('submit-order-btn').addEventListener('click', async () => {
+    const items = Object.values(cart).map((item) => ({ productId: item.product.id, quantity: item.quantity }));
+    if (items.length === 0) return;
+
+    const notes = document.getElementById('order-notes').value.trim();
+
+    try {
+      const response = await fetch('/public/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tableCode, items, notes: notes || undefined }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || 'Não foi possível enviar o pedido.');
+      }
+
+      for (const key of Object.keys(cart)) delete cart[key];
+      renderCartBar();
+      document.getElementById('menu').style.display = 'none';
+      document.getElementById('order-notes').style.display = 'none';
+      const confirmation = document.getElementById('confirmation');
+      confirmation.textContent = '✅ Pedido enviado! A cozinha já foi avisada.';
+      confirmation.style.display = 'block';
+    } catch (error) {
+      showError(error.message);
+    }
+  });
+
+  loadMenu();
+</script>
+</body>
+</html>
